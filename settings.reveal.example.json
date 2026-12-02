@@ -1,0 +1,14 @@
+{
+  "AssetPath": "REPLACE_WITH_ABSOLUTE_VIDEO_PATH",
+  "DurationSeconds": 8,
+  "Muted": true,
+  "Fullscreen": true,
+  "EnginePath": "",
+  "ImportedPaths": [],
+  "RevealWaitSeconds": 0.6,
+  "RevealStartSeconds": 2.0,
+  "RevealEndSeconds": 3.2,
+  "ScreenKeyframes": [
+    { "t": 0.0, "rect": [192, 108, 896, 504] }
+  ]
+}

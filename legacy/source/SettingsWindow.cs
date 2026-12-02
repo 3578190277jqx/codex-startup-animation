@@ -1,0 +1,517 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Forms = System.Windows.Forms;
+
+namespace CodexStartup
+{
+    public sealed class SettingsWindow : Window
+    {
+        private readonly ListBox library = new ListBox();
+        private readonly List<AssetInfo> assets = new List<AssetInfo>();
+        private readonly TextBlock countLabel = Label("壁纸库", 13, "#C8D4E4");
+        private readonly TextBlock detailTitle = Label("Codex · 内置动画", 19, "#EFF5FC");
+        private readonly TextBlock detailKind = Label("内置动画", 12, "#A8B5C7");
+        private readonly TextBlock sourceLabel = Label("", 11, "#98A9BF");
+        private readonly Grid previewContent = new Grid();
+        private readonly Slider duration = new Slider();
+        private readonly TextBlock durationLabel = Label("3.0 秒", 13, "#E7F0FB");
+        private readonly CheckBox fullscreen = new CheckBox();
+        private readonly TextBlock engineLabel = Label("正在查找 Wallpaper Engine…", 12, "#A8B5C7");
+        private readonly TextBlock status = Label("可导入文件，或直接拖放到此窗口。", 12, "#A8B5C7");
+        private readonly Button previewButton;
+        private LauncherSettings loadedSettings;
+        private string enginePath = "";
+        private bool initialized;
+
+        public SettingsWindow()
+        {
+            Title = "Codex 启动动画 · 设置";
+            Width = 900;
+            Height = 660;
+            MinWidth = 780;
+            MinHeight = 560;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = Brush("#10151E");
+            Foreground = Brush("#EFF5FC");
+            FontFamily = new FontFamily("Segoe UI, Microsoft YaHei UI");
+            FontSize = 13;
+            AllowDrop = true;
+            Resources.Add(typeof(Button), ButtonStyle());
+
+            Grid shell = new Grid { Margin = new Thickness(24, 20, 24, 18), Background=Brush("#10151E") };
+            shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Content = shell;
+
+            StackPanel heading = new StackPanel();
+            heading.Children.Add(Label("启动动画", 25, "#EFF5FC"));
+            TextBlock introduction = Label("选择一段开场，让 Codex 以你的方式出现。", 13, "#A8B5C7");
+            introduction.Margin = new Thickness(0, 5, 0, 15);
+            heading.Children.Add(introduction);
+            WrapPanel toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 16) };
+            toolbar.Children.Add(ActionButton("导入文件", delegate { ImportFile(); }));
+            toolbar.Children.Add(ActionButton("导入壁纸文件夹", delegate { ImportFolder(); }));
+            toolbar.Children.Add(ActionButton("刷新壁纸库", delegate { RefreshLibrary(SelectedPath(), true); }));
+            heading.Children.Add(toolbar);
+            shell.Children.Add(heading);
+
+            Grid body = new Grid();
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.10, GridUnitType.Star) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            Grid.SetRow(body, 1);
+            shell.Children.Add(body);
+
+            Grid libraryArea = new Grid();
+            libraryArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            libraryArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            countLabel.Margin = new Thickness(0, 0, 0, 9);
+            libraryArea.Children.Add(countLabel);
+            library.Background = Brush("#10151E");
+            library.BorderThickness = new Thickness(0);
+            library.Padding = new Thickness(0, 0, 4, 0);
+            library.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            library.ItemContainerStyle = ItemStyle();
+            ScrollViewer.SetHorizontalScrollBarVisibility(library, ScrollBarVisibility.Disabled);
+            ScrollViewer.SetVerticalScrollBarVisibility(library, ScrollBarVisibility.Auto);
+            System.Windows.Automation.AutomationProperties.SetName(library, "启动动画壁纸库");
+            library.SelectionChanged += delegate { ShowSelection(); };
+            Grid.SetRow(library, 1);
+            libraryArea.Children.Add(library);
+            body.Children.Add(libraryArea);
+
+            ScrollViewer detailScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(0, 0, 5, 0)
+            };
+            Grid.SetColumn(detailScroll, 2);
+            body.Children.Add(detailScroll);
+            StackPanel details = new StackPanel();
+            detailScroll.Content = details;
+            Border previewFrame = new Border
+            {
+                Height = 164, Background = Brush("#0A111B"), BorderBrush = Brush("#2A3B50"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+                Child = previewContent, ClipToBounds = true
+            };
+            details.Children.Add(previewFrame);
+            detailTitle.TextWrapping = TextWrapping.Wrap;
+            detailTitle.Margin = new Thickness(0, 13, 0, 3);
+            details.Children.Add(detailTitle);
+            details.Children.Add(detailKind);
+            sourceLabel.TextTrimming = TextTrimming.CharacterEllipsis;
+            sourceLabel.Margin = new Thickness(0, 5, 0, 15);
+            details.Children.Add(sourceLabel);
+
+            DockPanel durationHeading = new DockPanel();
+            DockPanel.SetDock(durationLabel, Dock.Right);
+            durationHeading.Children.Add(durationLabel);
+            durationHeading.Children.Add(Label("播放时长", 13, "#C8D4E4"));
+            details.Children.Add(durationHeading);
+            duration.Minimum = 1;
+            duration.Maximum = 20;
+            duration.Value = 3;
+            duration.TickFrequency = 0.5;
+            duration.SmallChange = 0.5;
+            duration.LargeChange = 1;
+            duration.IsSnapToTickEnabled = true;
+            duration.Margin = new Thickness(0, 8, 0, 12);
+            duration.ToolTip = "1 到 20 秒；方向键可调整时长";
+            System.Windows.Automation.AutomationProperties.SetName(duration, "播放时长（秒）");
+            duration.ValueChanged += delegate { durationLabel.Text = duration.Value.ToString("0.0", CultureInfo.InvariantCulture) + " 秒"; };
+            details.Children.Add(duration);
+
+            fullscreen.Content = "全屏播放";
+            fullscreen.Foreground = Brush("#D6E1EE");
+            fullscreen.Margin = new Thickness(0, 0, 0, 5);
+            fullscreen.ToolTip = "关闭时使用 960 × 600 的窗口播放自定义动画";
+            details.Children.Add(fullscreen);
+            TextBlock windowHint = Label("关闭时，自定义动画以 960 × 600 窗口播放。", 11, "#98A9BF");
+            windowHint.TextWrapping = TextWrapping.Wrap;
+            windowHint.Margin = new Thickness(0, 0, 0, 14);
+            details.Children.Add(windowHint);
+
+            Border divider = new Border { Height = 1, Background = Brush("#293647"), Margin = new Thickness(0, 0, 0, 12) };
+            details.Children.Add(divider);
+            engineLabel.TextWrapping = TextWrapping.Wrap;
+            details.Children.Add(engineLabel);
+            Button locateEngine = ActionButton("定位 Wallpaper Engine", delegate { LocateEngine(); });
+            locateEngine.HorizontalAlignment = HorizontalAlignment.Left;
+            locateEngine.Margin = new Thickness(0, 8, 0, 9);
+            details.Children.Add(locateEngine);
+            TextBlock soundNote = Label("视频与场景由 Wallpaper Engine 播放，声音沿用引擎设置。", 11, "#98A9BF");
+            soundNote.TextWrapping = TextWrapping.Wrap;
+            details.Children.Add(soundNote);
+
+            Grid footer = new Grid { Margin = new Thickness(0, 16, 0, 0) };
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            StackPanel messages = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+            status.TextWrapping = TextWrapping.Wrap;
+            messages.Children.Add(status);
+            TextBlock keepFiles = Label("导入只引用原文件，请保留文件与壁纸项目文件夹。", 11, "#98A9BF");
+            keepFiles.TextWrapping = TextWrapping.Wrap;
+            keepFiles.Margin = new Thickness(0, 5, 0, 0);
+            messages.Children.Add(keepFiles);
+            footer.Children.Add(messages);
+            StackPanel actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            previewButton = ActionButton("预览动画", delegate { Preview(); });
+            actions.Children.Add(previewButton);
+            Button save = ActionButton("保存设置", delegate { Save(); });
+            save.Background = Brush("#C7DEF5");
+            save.Foreground = Brush("#142236");
+            save.BorderBrush = Brush("#D9E9FA");
+            save.Margin = new Thickness(0);
+            actions.Children.Add(save);
+            Grid.SetColumn(actions, 1);
+            footer.Children.Add(actions);
+            Grid.SetRow(footer, 2);
+            shell.Children.Add(footer);
+
+            Loaded += delegate { Initialize(); };
+            PreviewDragOver += delegate(object sender, DragEventArgs e)
+            {
+                e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            Drop += OnFilesDropped;
+            RoutedCommand saveCommand = new RoutedCommand();
+            CommandBindings.Add(new CommandBinding(saveCommand, delegate { Save(); }));
+            InputBindings.Add(new KeyBinding(saveCommand, Key.S, ModifierKeys.Control));
+        }
+
+        private void Initialize()
+        {
+            if (initialized) return;
+            initialized = true;
+            string loadError = null;
+            try { loadedSettings = SettingsStore.Load(); }
+            catch (Exception ex) { loadError = "设置未能读取，已显示默认值。" + ex.Message; }
+            if (loadedSettings == null) loadedSettings = new LauncherSettings { DurationSeconds = 3, Muted = true };
+            double seconds = loadedSettings.DurationSeconds;
+            duration.Value = Double.IsNaN(seconds) || Double.IsInfinity(seconds) || seconds <= 0 ? 3 : Math.Max(1, Math.Min(20, seconds));
+            fullscreen.IsChecked = loadedSettings.Fullscreen;
+            enginePath = loadedSettings.EnginePath ?? "";
+            if (!ValidEngine(enginePath))
+            {
+                try { enginePath = WallpaperDiscovery.FindEngineExecutable() ?? ""; }
+                catch { enginePath = ""; }
+            }
+            UpdateEngineLabel();
+            if (loadedSettings.ImportedPaths != null) foreach (string path in loadedSettings.ImportedPaths)
+            {
+                try { AddUnique(AssetImporter.Import(path)); }
+                catch (InvalidDataException) { }
+            }
+            RefreshLibrary(loadedSettings.AssetPath ?? "", false);
+            if (loadError != null) ShowStatus(loadError, true);
+        }
+
+        private void RefreshLibrary(string selectedPath, bool report)
+        {
+            List<AssetInfo> previous = new List<AssetInfo>(assets);
+            assets.Clear();
+            assets.Add(new AssetInfo { Title = "Codex · 内置动画", Kind = "builtin", SourcePath = "", ContentPath = "", PreviewPath = "" });
+            string issue = null;
+            try
+            {
+                List<AssetInfo> discovered = WallpaperDiscovery.Discover();
+                if (discovered != null) foreach (AssetInfo item in discovered) AddUnique(item);
+            }
+            catch (Exception ex) { issue = "壁纸库读取失败。" + ex.Message; }
+            foreach (AssetInfo item in previous) AddUnique(item);
+            if (!String.IsNullOrWhiteSpace(selectedPath) && FindAsset(selectedPath) == null)
+            {
+                try { AddUnique(AssetImporter.Import(selectedPath)); }
+                catch (Exception ex) { issue = "上次选择的动画无法读取，请重新导入。" + ex.Message; }
+            }
+            RebuildList(selectedPath);
+            if (issue != null) ShowStatus(issue, true);
+            else if (report) ShowStatus("壁纸库已刷新，找到 " + (assets.Count - 1) + " 个自定义项目。", false);
+        }
+
+        private void RebuildList(string selectedPath)
+        {
+            library.Items.Clear();
+            ListBoxItem selected = null;
+            foreach (AssetInfo asset in assets)
+            {
+                Grid row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Border thumb = new Border { Height = 57, Background = Brush("#0C1521"), CornerRadius = new CornerRadius(5), ClipToBounds = true };
+                ImageSource image = ReadThumbnail(asset.PreviewPath, 220);
+                if (image != null) thumb.Child = new Image { Source = image, Stretch = Stretch.UniformToFill };
+                else thumb.Child = new TextBlock
+                {
+                    Text = IsBuiltin(asset) ? ">_" : ShortKind(asset.Kind), FontSize = IsBuiltin(asset) ? 27 : 16,
+                    Foreground = Brush("#BCD4ED"), FontFamily = new FontFamily("Segoe UI Semibold"),
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+                };
+                row.Children.Add(thumb);
+                StackPanel text = new StackPanel { Margin = new Thickness(12, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+                TextBlock title = Label(asset.Title ?? "未命名壁纸", 13, "#E7F0FB");
+                title.TextTrimming = TextTrimming.CharacterEllipsis;
+                title.ToolTip = asset.Title;
+                text.Children.Add(title);
+                TextBlock kind = Label(KindLabel(asset), 11, "#A8B5C7");
+                kind.Margin = new Thickness(0, 4, 0, 0);
+                text.Children.Add(kind);
+                Grid.SetColumn(text, 1);
+                row.Children.Add(text);
+                ListBoxItem item = new ListBoxItem { Content = row, Tag = asset, ToolTip = IsBuiltin(asset) ? "内置终端光点动画" : asset.SourcePath };
+                System.Windows.Automation.AutomationProperties.SetName(item, (asset.Title ?? "未命名壁纸") + "，" + KindLabel(asset));
+                library.Items.Add(item);
+                if (String.Equals(asset.SourcePath ?? "", selectedPath ?? "", StringComparison.OrdinalIgnoreCase)) selected = item;
+            }
+            countLabel.Text = "壁纸库  ·  " + assets.Count;
+            library.SelectedItem = selected ?? (library.Items.Count > 0 ? library.Items[0] : null);
+            if (library.SelectedItem != null) library.ScrollIntoView(library.SelectedItem);
+        }
+
+        private void ShowSelection()
+        {
+            AssetInfo asset = SelectedAsset();
+            if (asset == null) return;
+            detailTitle.Text = asset.Title ?? "未命名壁纸";
+            detailKind.Text = KindLabel(asset);
+            sourceLabel.Text = IsBuiltin(asset) ? "内置终端光点动画，无需外部文件。" : asset.SourcePath;
+            sourceLabel.ToolTip = sourceLabel.Text;
+            previewContent.Children.Clear();
+            ImageSource image = ReadThumbnail(asset.PreviewPath, 720);
+            if (image != null) previewContent.Children.Add(new Image { Source = image, Stretch = Stretch.Uniform });
+            else
+            {
+                StackPanel fallback = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                TextBlock symbol = Label(IsBuiltin(asset) ? ">_" : ShortKind(asset.Kind), 40, "#DCECFB");
+                symbol.HorizontalAlignment = HorizontalAlignment.Center;
+                fallback.Children.Add(symbol);
+                TextBlock caption = Label(IsBuiltin(asset) ? "Codex" : "点击下方预览动画", 14, "#A8B5C7");
+                caption.HorizontalAlignment = HorizontalAlignment.Center;
+                caption.Margin = new Thickness(0, 8, 0, 0);
+                fallback.Children.Add(caption);
+                previewContent.Children.Add(fallback);
+            }
+        }
+
+        private void ImportFile()
+        {
+            Microsoft.Win32.OpenFileDialog dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "导入启动动画或 Wallpaper Engine 项目", CheckFileExists = true, Multiselect = true,
+                Filter = "支持的动画与壁纸|*.mp4;*.webm;*.mkv;*.mov;*.gif;*.png;*.jpg;*.jpeg;project.json|视频文件|*.mp4;*.webm;*.mkv;*.mov|图片与 GIF|*.gif;*.png;*.jpg;*.jpeg|Wallpaper Engine 项目|project.json"
+            };
+            if (dialog.ShowDialog(this) == true) ImportPaths(dialog.FileNames);
+        }
+
+        private void ImportFolder()
+        {
+            using (Forms.FolderBrowserDialog dialog = new Forms.FolderBrowserDialog())
+            {
+                dialog.Description = "选择包含 project.json 的 Wallpaper Engine 壁纸文件夹";
+                dialog.ShowNewFolderButton = false;
+                if (dialog.ShowDialog(new NativeOwner(new WindowInteropHelper(this).Handle)) == Forms.DialogResult.OK)
+                    ImportPaths(new string[] { dialog.SelectedPath });
+            }
+        }
+
+        private void OnFilesDropped(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+            string[] paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (paths != null) ImportPaths(paths);
+            e.Handled = true;
+        }
+
+        private void ImportPaths(string[] paths)
+        {
+            int imported = 0;
+            string lastPath = SelectedPath();
+            string error = null;
+            foreach (string path in paths)
+            {
+                try
+                {
+                    AssetInfo asset = AssetImporter.Import(path);
+                    if (asset == null) throw new InvalidOperationException("无法识别这个文件。");
+                    AddUnique(asset);
+                    lastPath = asset.SourcePath;
+                    imported++;
+                }
+                catch (Exception ex) { error = Path.GetFileName(path) + "：" + ex.Message; }
+            }
+            RebuildList(lastPath);
+            if (error != null) ShowStatus((imported > 0 ? "已导入 " + imported + " 项。部分文件未能导入：" : "导入失败：") + error, true);
+            else ShowStatus("已导入 " + imported + " 项。预览后点击“保存设置”应用。", false);
+        }
+
+        private void LocateEngine()
+        {
+            Microsoft.Win32.OpenFileDialog dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "选择 Wallpaper Engine 程序", CheckFileExists = true,
+                Filter = "Wallpaper Engine|wallpaper64.exe;wallpaper32.exe"
+            };
+            if (ValidEngine(enginePath)) dialog.InitialDirectory = Path.GetDirectoryName(enginePath);
+            if (dialog.ShowDialog(this) != true) return;
+            if (!ValidEngine(dialog.FileName)) { ShowStatus("请选择 Wallpaper Engine 安装目录中的 wallpaper64.exe 或 wallpaper32.exe。", true); return; }
+            enginePath = dialog.FileName;
+            UpdateEngineLabel();
+            ShowStatus("已选择 Wallpaper Engine，保存后生效。", false);
+        }
+
+        private LauncherSettings Snapshot()
+        {
+            AssetInfo asset = SelectedAsset();
+            if (asset == null) throw new InvalidOperationException("请先选择一个启动动画。");
+            if (!IsBuiltin(asset))
+            {
+                AssetImporter.Import(asset.SourcePath);
+                string kind = (asset.Kind ?? "").ToLowerInvariant();
+                if ((kind == "video" || kind == "scene" || kind == "web") && !ValidEngine(enginePath))
+                    throw new InvalidOperationException("这个动画需要 Wallpaper Engine，请先点击“定位 Wallpaper Engine”。");
+            }
+            List<string> importedPaths = new List<string>();
+            foreach (AssetInfo item in assets) if (!IsBuiltin(item)) importedPaths.Add(item.SourcePath);
+            return new LauncherSettings
+            {
+                AssetPath = IsBuiltin(asset) ? "" : asset.SourcePath,
+                DurationSeconds = Math.Round(duration.Value * 2) / 2,
+                Fullscreen = fullscreen.IsChecked == true,
+                Muted = loadedSettings == null || loadedSettings.Muted,
+                EnginePath = enginePath,
+                ImportedPaths = importedPaths
+            };
+        }
+
+        private void Preview()
+        {
+            try
+            {
+                LauncherSettings snapshot = Snapshot();
+                previewButton.IsEnabled = false;
+                PlaybackWindow player = new PlaybackWindow(snapshot, true);
+                player.Owner = this;
+                player.ShowDialog();
+            }
+            catch (Exception ex) { ShowStatus("预览未能开始：" + ex.Message, true); }
+            finally { previewButton.IsEnabled = true; }
+        }
+
+        private void Save()
+        {
+            try
+            {
+                LauncherSettings snapshot = Snapshot();
+                SettingsStore.Save(snapshot);
+                loadedSettings = snapshot;
+                ShowStatus("已保存。下次通过启动器打开 Codex 时生效。", false);
+            }
+            catch (Exception ex) { ShowStatus("设置未能保存：" + ex.Message, true); }
+        }
+
+        private void UpdateEngineLabel()
+        {
+            engineLabel.Text = ValidEngine(enginePath) ? "Wallpaper Engine 已就绪" : "未找到 Wallpaper Engine；内置动画、GIF 和图片仍可使用。";
+            engineLabel.ToolTip = enginePath;
+        }
+
+        private static bool ValidEngine(string path)
+        {
+            if (String.IsNullOrWhiteSpace(path) || !File.Exists(path)) return false;
+            string name = Path.GetFileName(path);
+            return name.Equals("wallpaper64.exe", StringComparison.OrdinalIgnoreCase) || name.Equals("wallpaper32.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private AssetInfo SelectedAsset() { ListBoxItem item = library.SelectedItem as ListBoxItem; return item == null ? null : item.Tag as AssetInfo; }
+        private string SelectedPath() { AssetInfo asset = SelectedAsset(); return asset == null ? "" : asset.SourcePath ?? ""; }
+        private static bool IsBuiltin(AssetInfo asset) { return asset == null || String.IsNullOrEmpty(asset.SourcePath); }
+        private AssetInfo FindAsset(string path) { return assets.Find(delegate(AssetInfo asset) { return String.Equals(asset.SourcePath ?? "", path ?? "", StringComparison.OrdinalIgnoreCase); }); }
+        private void AddUnique(AssetInfo asset) { if (asset != null && !IsBuiltin(asset) && FindAsset(asset.SourcePath) == null) assets.Add(asset); }
+        private void ShowStatus(string message, bool error) { status.Text = message; status.Foreground = Brush(error ? "#FFC6BA" : "#BDD6ED"); status.ToolTip = message; }
+
+        private static string KindLabel(AssetInfo asset)
+        {
+            if (IsBuiltin(asset)) return "内置动画";
+            switch ((asset.Kind ?? "").ToLowerInvariant())
+            {
+                case "video": return "视频 · Wallpaper Engine";
+                case "scene": return "场景 · Wallpaper Engine";
+                case "web": return "网页 · Wallpaper Engine";
+                case "gif": return "GIF 动图";
+                case "image": return "图片";
+                default: return "自定义动画";
+            }
+        }
+
+        private static string ShortKind(string kind)
+        {
+            switch ((kind ?? "").ToLowerInvariant())
+            {
+                case "video": return "▶";
+                case "scene": return "场景";
+                case "web": return "</>";
+                case "gif": return "GIF";
+                case "image": return "图片";
+                default: return ">_";
+            }
+        }
+
+        private static ImageSource ReadThumbnail(string path, int pixels)
+        {
+            if (String.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+            try
+            {
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    BitmapImage image = new BitmapImage();
+                    image.BeginInit();
+                    image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.DecodePixelWidth = pixels;
+                    image.StreamSource = stream;
+                    image.EndInit();
+                    image.Freeze();
+                    return image;
+                }
+            }
+            catch { return null; }
+        }
+
+        private static TextBlock Label(string text, double size, string color) { return new TextBlock { Text = text, FontSize = size, Foreground = Brush(color) }; }
+        private static SolidColorBrush Brush(string color) { SolidColorBrush brush = (SolidColorBrush)new BrushConverter().ConvertFromString(color); brush.Freeze(); return brush; }
+        private static Button ActionButton(string label, RoutedEventHandler action) { Button button = new Button { Content = label, Margin = new Thickness(0, 0, 8, 0) }; button.Click += action; return button; }
+
+        private static Style ButtonStyle()
+        {
+            return (Style)XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type Button}'>
+<Setter Property='Background' Value='#203047'/><Setter Property='Foreground' Value='#E7F0FB'/><Setter Property='BorderBrush' Value='#3B506B'/><Setter Property='BorderThickness' Value='1'/><Setter Property='Padding' Value='13,8'/><Setter Property='MinHeight' Value='36'/><Setter Property='FontSize' Value='12'/><Setter Property='Cursor' Value='Hand'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='{x:Type Button}'><Border x:Name='Chrome' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='6' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center' RecognizesAccessKey='True'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Chrome' Property='Opacity' Value='0.84'/></Trigger><Trigger Property='IsPressed' Value='True'><Setter TargetName='Chrome' Property='Opacity' Value='0.65'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Chrome' Property='BorderBrush' Value='#F2F7FF'/><Setter TargetName='Chrome' Property='BorderThickness' Value='2'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter TargetName='Chrome' Property='Opacity' Value='0.4'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
+        }
+
+        private static Style ItemStyle()
+        {
+            return (Style)XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='{x:Type ListBoxItem}'>
+<Setter Property='HorizontalContentAlignment' Value='Stretch'/><Setter Property='Background' Value='#151F2C'/><Setter Property='BorderBrush' Value='#26364B'/><Setter Property='BorderThickness' Value='1'/><Setter Property='Padding' Value='8'/><Setter Property='Margin' Value='0,0,0,7'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='{x:Type ListBoxItem}'><Border x:Name='Row' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'/></Border><ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Row' Property='Background' Value='#1D2B3E'/></Trigger><Trigger Property='IsSelected' Value='True'><Setter TargetName='Row' Property='Background' Value='#23364E'/><Setter TargetName='Row' Property='BorderBrush' Value='#819FBE'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Row' Property='BorderBrush' Value='#E8F2FF'/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
+        }
+
+        private sealed class NativeOwner : Forms.IWin32Window
+        {
+            private readonly IntPtr handle;
+            public NativeOwner(IntPtr handle) { this.handle = handle; }
+            public IntPtr Handle { get { return handle; } }
+        }
+    }
+}

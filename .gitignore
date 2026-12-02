@@ -1,0 +1,4 @@
+*.exe
+*.dll
+*.lnk
+anim/out/

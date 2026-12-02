@@ -1,0 +1,13 @@
+{
+  "repository": "https://github.com/yushua0808-cpu/dragon-codex-boot",
+  "commit": "c63a203e5857e85fb3c8a9891eddb570e7a27b54",
+  "source_license": "MIT (dragon/LICENSE)",
+  "media_license_notice": "dragon/MEDIA_NOTICE.md",
+  "video_sha256": "a322c9947e6486c887cdc0ba913bbe57476b230abf45d85d95d86bce3898cfcd",
+  "modifications": [
+    "PreviewOnly pins isolated demo HWND; no real-app launch for previews",
+    "explicit fitted player position accounts for work area and frame margins",
+    "skip and natural-end logs"
+  ],
+  "entrypoint": "CodexDragonEntry; upstream Entry.Main never called"
+}
